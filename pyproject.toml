@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "exposure-triage"
+version = "0.1.0"
+description = "Offline queue ranker for nmap/masscan output: banner-evidence rules turn a large scan into a grouped manual-testing queue"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "kayal-cyber" }]
+keywords = ["security", "pentest", "nmap", "masscan", "triage", "cli"]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/kayal-cyber/exposure-triage"
+Repository = "https://github.com/kayal-cyber/exposure-triage"
+
+[project.scripts]
+exposure-triage = "exposure_triage.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/exposure_triage"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
