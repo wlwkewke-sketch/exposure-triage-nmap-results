@@ -20,8 +20,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/kayal-cyber/exposure-triage"
-Repository = "https://github.com/kayal-cyber/exposure-triage"
+Homepage = "https://github.com/kayal-cyber/exposure-triage-nmap-results"
+Repository = "https://github.com/kayal-cyber/exposure-triage-nmap-results"
 
 [project.scripts]
 exposure-triage = "exposure_triage.cli:main"

@@ -1,10 +1,10 @@
 # exposure-triage
 
-[![CI](https://github.com/kayal-cyber/exposure-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/kayal-cyber/exposure-triage/actions/workflows/ci.yml)
+[![CI](https://github.com/kayal-cyber/exposure-triage-nmap-results/actions/workflows/ci.yml/badge.svg)](https://github.com/kayal-cyber/exposure-triage-nmap-results/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Made by KAYAL](https://img.shields.io/badge/made%20by-KAYAL-0b7285)](https://github.com/kayal-cyber)
-[![GitHub stars](https://img.shields.io/github/stars/kayal-cyber/exposure-triage?style=social)](https://github.com/kayal-cyber/exposure-triage)
+[![GitHub stars](https://img.shields.io/github/stars/kayal-cyber/exposure-triage-nmap-results?style=social)](https://github.com/kayal-cyber/exposure-triage-nmap-results)
 
 > Turn nmap XML and masscan output into a ranked, grouped manual-testing
 > queue, using only what the scan actually observed.
@@ -83,14 +83,14 @@ single-format viewers do not do for you.
 With [pipx](https://pipx.pypa.io/) (recommended for CLI tools):
 
 ```bash
-pipx install git+https://github.com/kayal-cyber/exposure-triage
+pipx install git+https://github.com/kayal-cyber/exposure-triage-nmap-results
 ```
 
 Or from a clone:
 
 ```bash
-git clone https://github.com/kayal-cyber/exposure-triage
-cd exposure-triage
+git clone https://github.com/kayal-cyber/exposure-triage-nmap-results
+cd exposure-triage-nmap-results
 pip install .
 ```
 
@@ -344,6 +344,6 @@ MIT — see [LICENSE](LICENSE).
 
 ---
 
-If exposure-triage helped you, please give it a star on GitHub to support the project: https://github.com/kayal-cyber/exposure-triage
+If exposure-triage helped you, please give it a star on GitHub to support the project: https://github.com/kayal-cyber/exposure-triage-nmap-results
 
 Made by [KAYAL](https://github.com/kayal-cyber)
