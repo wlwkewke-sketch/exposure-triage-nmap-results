@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<!-- Synthetic example data (RFC 5737 / .test names). Not a real target. -->
+<nmaprun scanner="nmap" args="nmap -sV -oX example-nmap.xml 198.51.100.0/24 192.0.2.0/24" start="1735689600" startstr="Wed Jan  1 00:00:00 2025" version="7.94" xmloutputversion="1.05">
+<host starttime="1735689600" endtime="1735689650">
+<status state="up" reason="echo-reply"/>
+<address addr="198.51.100.10" addrtype="ipv4"/>
+<hostnames>
+<hostname name="db.example.test" type="user"/>
+</hostnames>
+<ports>
+<port protocol="tcp" portid="3306">
+<state state="open" reason="syn-ack" reason_ttl="64"/>
+<service name="mysql" product="MariaDB" version="10.11.8" extrainfo="Ubuntu" ostype="Linux" method="probed" conf="10"/>
+</port>
+<port protocol="tcp" portid="22">
+<state state="open" reason="syn-ack" reason_ttl="64"/>
+<service name="ssh" product="OpenSSH" version="9.6p1 Ubuntu" method="probed" conf="10"/>
+</port>
+</ports>
+</host>
+<host starttime="1735689600" endtime="1735689650">
+<status state="up" reason="echo-reply"/>
+<address addr="198.51.100.11" addrtype="ipv4"/>
+<hostnames>
+<hostname name="ci.example.test" type="user"/>
+</hostnames>
+<ports>
+<port protocol="tcp" portid="2375">
+<state state="open" reason="syn-ack" reason_ttl="64"/>
+<service name="docker" product="Docker" method="probed" conf="10"/>
+</port>
+<port protocol="tcp" portid="80">
+<state state="open" reason="syn-ack" reason_ttl="64"/>
+<service name="http" product="nginx" version="1.24.0" method="probed" conf="10"/>
+</port>
+</ports>
+</host>
+<host starttime="1735689600" endtime="1735689650">
+<status state="up" reason="echo-reply"/>
+<address addr="192.0.2.30" addrtype="ipv4"/>
+<hostnames>
+<hostname name="files.example.test" type="user"/>
+</hostnames>
+<ports>
+<port protocol="tcp" portid="21">
+<state state="open" reason="syn-ack" reason_ttl="64"/>
+<service name="ftp" product="vsftpd" version="3.0.5" method="probed" conf="10"/>
+<script id="ftp-anon" output="Anonymous FTP login allowed (FTP code 230)"/>
+</port>
+<port protocol="tcp" portid="445">
+<state state="open" reason="syn-ack" reason_ttl="64"/>
+<service name="microsoft-ds" product="Microsoft Windows SMB" method="probed" conf="10"/>
+</port>
+</ports>
+</host>
+</nmaprun>
