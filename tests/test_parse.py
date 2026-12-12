@@ -6,6 +6,7 @@ import pytest
 
 from exposure_triage.parse import (
     ParseError,
+    ServiceObs,
     dedupe_services,
     parse_inputs,
     parse_masscan_json,
@@ -66,6 +67,28 @@ def test_masscan_json_lines_format():
     )
     snap = parse_masscan_json(text, "lines.json")
     assert {(s.port, s.protocol) for s in snap.services} == {(6379, "tcp"), (53, "udp")}
+
+
+def test_dedupe_collapses_ipv6_textual_variants():
+    def row(ip):
+        return ServiceObs(
+            ip=ip, port=443, protocol="tcp", state="open",
+            service_name="https", source_file="a.xml",
+        )
+
+    deduped, collapsed = dedupe_services(
+        [row("2001:0DB8:0000:0000:0000:0000:0000:0001"), row("2001:db8::1")]
+    )
+    assert collapsed == 1
+    assert len(deduped) == 1
+    assert deduped[0].ip == "2001:0DB8:0000:0000:0000:0000:0000:0001"
+    assert deduped[0].seen_count == 2
+
+    mapped, mapped_collapsed = dedupe_services(
+        [row("::ffff:192.0.2.1"), row("192.0.2.1")]
+    )
+    assert mapped_collapsed == 1
+    assert len(mapped) == 1
 
 
 def test_masscan_xml_fixture_with_portid_and_number_attributes():
@@ -277,6 +300,25 @@ def test_json_without_masscan_fields_is_a_single_error():
         parse_masscan_json('[{"foo": 1}]', "other.json")
     with pytest.raises(ParseError, match="not valid masscan JSON"):
         parse_masscan_json('{"results": [{"ip": "203.0.113.5", "port": 80}]}', "wrapped.json")
+
+
+def test_naabu_style_json_without_status_is_a_single_parse_error():
+    text = (
+        '{"host": "192.0.2.50", "port": 3306, "protocol": "tcp", "method": "syn"}\n'
+        '{"host": "192.0.2.50", "port": 3306, "protocol": "tcp", "method": "syn"}\n'
+    )
+    with pytest.raises(ParseError, match="not valid masscan JSON"):
+        parse_masscan_json(text, "naabu.jsonl")
+
+
+def test_record_without_status_still_warns_when_a_valid_record_is_present():
+    snap = parse_masscan_json(
+        '{"host": "192.0.2.50", "port": 3306, "protocol": "tcp"}\n'
+        '{"ip": "192.0.2.8", "proto": "tcp", "port": 22, "status": "open"}',
+        "mixed.json",
+    )
+    assert [w.code for w in snap.warnings] == ["MALFORMED_RECORD"]
+    assert [s.port for s in snap.services] == [22]
 
 
 def test_empty_json_array_is_an_empty_scan():

@@ -12,10 +12,18 @@ from pathlib import Path
 
 from exposure_triage import __version__
 from exposure_triage.output import format_csv, format_json, format_table
-from exposure_triage.parse import ParseError, Snapshot, dedupe_services, parse_inputs
+from exposure_triage.parse import (
+    ParseError,
+    Snapshot,
+    canonical_host_key,
+    dedupe_services,
+    parse_inputs,
+)
 from exposure_triage.rules import (
     CATEGORIES,
+    FALLBACK_RULES,
     PRIORITIES,
+    SCRIPT_RULE_IDS,
     QueueItem,
     RuleFileError,
     build_queue,
@@ -397,7 +405,7 @@ def _utf8_streams() -> None:
 
 
 def _queue_key(item: QueueItem) -> tuple[str, int, str]:
-    return (item.host.lower(), item.port, item.protocol.lower())
+    return (canonical_host_key(item.host), item.port, item.protocol.lower())
 
 
 def _apply_diff(
@@ -478,15 +486,64 @@ def _cmd_list_rules(args, rules, custom_ids) -> int:
     return 0
 
 
+_SCRIPT_RULE_EXPLANATION = (
+    "This id is added when matching NSE script evidence is present on a "
+    "service; it is not a row in the rule table, so --list-rules does not "
+    "list it. The script evidence behind it is shown on the queue item "
+    "that carries this id."
+)
+
+
 def _cmd_explain(parser, args, rules, custom_ids) -> int:
     wanted = args.explain.strip().upper()
     rule = next((r for r in rules if r.id.upper() == wanted), None)
+    is_fallback = False
+    if rule is None:
+        rule = next((r for r in FALLBACK_RULES if r.id.upper() == wanted), None)
+        is_fallback = rule is not None
+    if rule is None and wanted in SCRIPT_RULE_IDS:
+        if args.json_output:
+            # Same "rule" shape as every other --explain --json payload, so
+            # consumers reading payload["rule"] need no special case; the
+            # script-evidence origin is carried in reason/source.
+            payload = {
+                "tool": "exposure-triage",
+                "version": __version__,
+                "rule": {
+                    "id": wanted,
+                    "category": "other",
+                    "score": 0,
+                    "reason": _SCRIPT_RULE_EXPLANATION,
+                    "check": "Manually verify the script evidence shown on "
+                    "the queue item that carries this id.",
+                    "fix": "Address the finding reported by that script "
+                    "evidence, if it applies.",
+                    "ports": [],
+                    "port_ranges": [],
+                    "http_ports": [],
+                    "services": [],
+                    "product_patterns": [],
+                    "protocols": None,
+                    "skip_if_tls": False,
+                    "source": "script-evidence",
+                },
+            }
+            print(format_json(payload))
+            return 0
+        print(f"{wanted} (script evidence, not a rule-table row)")
+        print(f"Why it fires: {_SCRIPT_RULE_EXPLANATION}")
+        return 0
     if rule is None:
         parser.error(
             f"unknown rule id {args.explain!r}; run --list-rules to see the "
             "effective rule table"
         )
-    source = "custom (--rules)" if rule.id.upper() in custom_ids else "built-in"
+    if rule.id.upper() in custom_ids:
+        source = "custom (--rules)"
+    elif is_fallback:
+        source = "built-in fallback"
+    else:
+        source = "built-in"
     if args.json_output:
         payload = {
             "tool": "exposure-triage",

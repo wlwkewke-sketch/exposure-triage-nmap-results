@@ -221,6 +221,18 @@ def test_csv_output_must_not_overwrite_input(capsys):
     capsys.readouterr()
 
 
+def test_naabu_jsonl_is_usage_error_not_an_empty_queue(capsys, tmp_path):
+    junk = tmp_path / "naabu.jsonl"
+    junk.write_text(
+        '{"host": "192.0.2.50", "port": 3306, "protocol": "tcp", "method": "syn"}\n',
+        encoding="utf-8",
+    )
+    assert main(["--json", str(junk)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "not valid masscan JSON" in captured.err
+
+
 def test_truncated_json_lines_is_single_error_with_no_queue(capsys, tmp_path):
     junk = tmp_path / "truncated.json"
     junk.write_text(

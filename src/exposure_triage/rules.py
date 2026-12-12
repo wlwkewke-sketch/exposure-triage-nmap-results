@@ -18,8 +18,10 @@ from exposure_triage.parse import ServiceObs
 
 __all__ = [
     "CATEGORIES",
+    "FALLBACK_RULES",
     "PRIORITIES",
     "RULES",
+    "SCRIPT_RULE_IDS",
     "QueueItem",
     "Rule",
     "RuleFileError",
@@ -63,6 +65,9 @@ _SSL_LEAST_STRENGTH_RE = re.compile(r"least strength:\s*([A-F])\b", re.IGNORECAS
 _VULN_NEGATIVE_STATE_RE = re.compile(r"state\s*:\s*not vulnerable\b", re.IGNORECASE)
 _VULN_POSITIVE_STATE_RE = re.compile(r"state\s*:\s*vulnerable\b", re.IGNORECASE)
 _SMB_SCRIPT_IDS = {"smb-security-mode", "smb2-security-mode"}
+# Vuln-category NSE scripts whose ids carry no "vuln" marker. Exact ids
+# only, so an unrelated script is never treated as vuln evidence.
+_VULN_CATEGORY_SCRIPT_IDS = frozenset({"vulners", "ssl-heartbleed", "ssl-poodle"})
 _HTTP_SERVICE_NAMES = {"http", "https", "http-proxy"}
 
 # RFC 5737 documentation ranges and the RFC 3849 IPv6 range. Scans of
@@ -545,6 +550,11 @@ _OTHER_FALLBACK = Rule(
     remediation="Document the service purpose and owner; reconsider exposure.",
 )
 
+# Fallback rows a queue item can carry as its primary rule. They are not
+# part of RULES/effective_rules (--list-rules stays the match table), but
+# --explain resolves them so an id copied from queue output works.
+FALLBACK_RULES: tuple[Rule, ...] = (_TLS_FALLBACK, _OTHER_FALLBACK)
+
 
 @dataclass
 class QueueItem:
@@ -675,6 +685,17 @@ def _priority_for(score: int) -> str:
     return "P4"
 
 
+# The only SCRIPT-* ids _script_notes can put on a queue item. --explain
+# accepts exactly these, so a typo'd or bare "SCRIPT-" id stays unknown.
+SCRIPT_RULE_IDS: tuple[str, ...] = (
+    "SCRIPT-FTP-ANON",
+    "SCRIPT-SMB-SIGNING-NOT-REQUIRED",
+    "SCRIPT-SMBV1",
+    "SCRIPT-SSL-WEAK-GRADE",
+    "SCRIPT-VULN-LISTED",
+)
+
+
 def _script_notes(
     svc: ServiceObs, matched_ids: set[str]
 ) -> tuple[list[str], int, list[str]]:
@@ -756,7 +777,12 @@ def _script_notes(
     cves: set[str] = set()
     for script in svc.scripts:
         sid = script.id.lower()
-        if sid == "vuln" or sid.startswith("vuln-") or "-vuln-" in sid:
+        if (
+            sid == "vuln"
+            or sid.startswith("vuln-")
+            or "-vuln-" in sid
+            or sid in _VULN_CATEGORY_SCRIPT_IDS
+        ):
             if _VULN_NEGATIVE_STATE_RE.search(
                 script.output
             ) and not _VULN_POSITIVE_STATE_RE.search(script.output):

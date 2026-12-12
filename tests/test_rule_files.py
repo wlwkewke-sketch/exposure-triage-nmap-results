@@ -155,6 +155,37 @@ def test_explain_known_and_unknown_rules(capsys):
     assert "unknown rule id" in capsys.readouterr().err
 
 
+def test_explain_fallback_and_script_ids(capsys):
+    assert main(["--explain", "TLS-SERVICE"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("TLS-SERVICE (web, base score 20")
+    assert "(fallback row, matches nothing directly)" in out
+
+    assert main(["--explain", "OTHER-SERVICE"]) == 0
+    assert capsys.readouterr().out.startswith("OTHER-SERVICE (other, base score 10")
+
+    assert main(["--explain", "TLS-SERVICE", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["rule"]["id"] == "TLS-SERVICE"
+
+    assert main(["--explain", "SCRIPT-VULN-LISTED"]) == 0
+    out = capsys.readouterr().out
+    assert "SCRIPT-VULN-LISTED" in out
+    assert "script evidence" in out
+
+    assert main(["--explain", "SCRIPT-FTP-ANON", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["rule"]["id"] == "SCRIPT-FTP-ANON"
+    assert payload["rule"]["source"] == "script-evidence"
+    assert "script_rule" not in payload
+
+    for bogus in ("SCRIPT-", "SCRIPT-NONSENSE"):
+        with pytest.raises(SystemExit) as excinfo:
+            main(["--explain", bogus])
+        assert excinfo.value.code == 2
+        capsys.readouterr()
+
+
 def test_list_rules_with_scan_input_is_usage_error(capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(["--list-rules", NMAP])

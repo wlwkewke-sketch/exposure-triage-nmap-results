@@ -127,6 +127,54 @@ def test_vuln_scripts_merge_into_one_rule_and_list_cves():
     assert "http-title" not in item.reason
 
 
+def test_vuln_category_scripts_without_vuln_in_id_list_cves():
+    cases = [
+        ("vulners", "CVE-2021-41773 7.5 apache", "CVE-2021-41773"),
+        ("ssl-heartbleed", "VULNERABLE: CVE-2014-0160\nState: VULNERABLE", "CVE-2014-0160"),
+        ("ssl-poodle", "State: VULNERABLE\nCVE-2014-3566", "CVE-2014-3566"),
+    ]
+    for script_id, output, cve in cases:
+        item = build_item(
+            svc(
+                port=443,
+                service_name="https",
+                product="Apache httpd",
+                scripts=(ScriptObs(id=script_id, output=output),),
+            ),
+            "internal",
+        )
+        assert "SCRIPT-VULN-LISTED" in item.rule_ids, script_id
+        assert cve in item.reason, script_id
+
+
+def test_non_vuln_scripts_stay_ignored_even_with_cve_text():
+    item = build_item(
+        svc(
+            port=443,
+            service_name="https",
+            scripts=(
+                ScriptObs(id="http-title", output="Welcome CVE-2021-41773"),
+                ScriptObs(id="ssl-cert", output="Subject: CN=x CVE-2021-41773"),
+            ),
+        ),
+        "internal",
+    )
+    assert "SCRIPT-VULN-LISTED" not in item.rule_ids
+    assert "CVE-2021-41773" not in item.reason
+
+
+def test_vuln_category_script_reporting_not_vulnerable_is_ignored():
+    item = build_item(
+        svc(
+            port=443,
+            service_name="https",
+            scripts=(ScriptObs(id="ssl-heartbleed", output="State: NOT VULNERABLE"),),
+        ),
+        "internal",
+    )
+    assert "SCRIPT-VULN-LISTED" not in item.rule_ids
+
+
 def test_no_item_text_claims_exploitability():
     samples = [
         svc(port=2375, service_name="docker", product="Docker"),

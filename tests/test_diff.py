@@ -81,6 +81,28 @@ def test_diff_against_identical_scan_shows_nothing_and_exits_zero(capsys, tmp_pa
     assert "4 unchanged hidden" in out
 
 
+def test_diff_matches_ipv6_textual_variants(capsys, tmp_path):
+    def write_v6(path, addr):
+        path.write_text(
+            '<nmaprun><host><status state="up"/>'
+            f'<address addr="{addr}" addrtype="ipv6"/><ports>'
+            '<port protocol="tcp" portid="22"><state state="open"/>'
+            '<service name="ssh" product="OpenSSH" method="probed" conf="10"/></port>'
+            "</ports></host></nmaprun>",
+            encoding="utf-8",
+        )
+        return str(path)
+
+    baseline = write_v6(tmp_path / "base6.xml", "2001:0DB8:0000:0000:0000:0000:0000:0001")
+    current = write_v6(tmp_path / "cur6.xml", "2001:db8::1")
+    assert main(["--internal", "--diff-against", baseline, "--json", current]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["queue"] == []
+    assert payload["diff_against"]["new"] == 0
+    assert payload["diff_against"]["unchanged_hidden"] == 1
+    assert payload["diff_against"]["removed"] == 0
+
+
 def test_diff_new_low_item_does_not_fail_gate(capsys, tmp_path):
     baseline = write_scan(tmp_path / "base.xml", [(22, "ssh", "OpenSSH")])
     current = write_scan(

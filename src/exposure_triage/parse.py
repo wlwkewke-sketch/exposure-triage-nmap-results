@@ -25,6 +25,7 @@ __all__ = [
     "ScriptObs",
     "ServiceObs",
     "Snapshot",
+    "canonical_host_key",
     "dedupe_services",
     "load_inputs",
     "merge_snapshots",
@@ -545,6 +546,19 @@ def parse_masscan_json(
             f"{source_file}: not valid masscan JSON (no ip/port records found)"
         )
 
+    # Masscan records always carry status (state in other exports). A file
+    # with no status field anywhere is another scanner's near-miss shape
+    # (naabu JSONL uses host/port/protocol), not an empty masscan scan:
+    # fail the file instead of warning every record away into a clean
+    # empty queue. Mixed files keep their per-record warnings.
+    if records and not any(
+        {"status", "state"} & {str(k).lower() for k in record} for record in records
+    ):
+        raise ParseError(
+            f"{source_file}: not valid masscan JSON "
+            "(no status/state field in any record)"
+        )
+
     snap = Snapshot(input_files=[{"file": source_file, "format": "masscan-json"}])
     seen_ips: set[str] = set()
     for index, raw in enumerate(records, start=1):
@@ -667,13 +681,30 @@ def merge_snapshots(snaps: list[Snapshot]) -> Snapshot:
     return merged
 
 
+def canonical_host_key(text: str) -> str:
+    """Identity key for a host address, independent of its text form.
+
+    Valid IPs canonicalise through ``ipaddress`` (IPv4-mapped IPv6
+    unwraps to IPv4, matching classify_address/subnet_label); anything
+    else (a MAC) falls back to lowercased text.
+    """
+    try:
+        addr = ipaddress.ip_address(text)
+    except (TypeError, ValueError):
+        return str(text).lower()
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        addr = mapped
+    return str(addr)
+
+
 def dedupe_services(services: list[ServiceObs]) -> tuple[list[ServiceObs], int]:
     """Collapse repeated host/port/protocol rows, keeping the richest fields."""
     by_key: dict[tuple[str, int, str], ServiceObs] = {}
     order: list[tuple[str, int, str]] = []
     collapsed = 0
     for svc in services:
-        key = (svc.ip.lower(), svc.port, svc.protocol.lower())
+        key = (canonical_host_key(svc.ip), svc.port, svc.protocol.lower())
         existing = by_key.get(key)
         if existing is None:
             # Copy so merging never mutates the caller's observations.
