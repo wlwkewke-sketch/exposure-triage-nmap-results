@@ -17,6 +17,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from xml.parsers import expat
 
 __all__ = [
     "ParseError",
@@ -32,6 +33,10 @@ __all__ = [
     "parse_nmap_xml",
 ]
 
+# Real nmap/masscan XML nests about six levels deep (script output a
+# little more). 100 is far above that and far below any depth a crafted
+# file needs to stress recursive tree handling on some platform.
+_XML_MAX_DEPTH = 100
 _KNOWN_PROTOCOLS = {"tcp", "udp", "sctp"}
 _KNOWN_STATES = {"open", "closed", "filtered", "unfiltered", "open|filtered", "closed|filtered"}
 _PORT_TEXT_RE = re.compile(r"[0-9]+")
@@ -160,8 +165,65 @@ def _attr1(elem: ET.Element | None, name: str) -> str:
 
 
 def _shorten(text: object, limit: int = 40) -> str:
-    value = str(text)
+    # Never str() an arbitrary JSON value: a deeply nested list or dict
+    # (accepted by the C decoder on some platforms) recurses in repr().
+    if isinstance(text, str):
+        value = text
+    elif text is None or isinstance(text, (int, float, bool)):
+        value = str(text)
+    else:
+        value = f"<{type(text).__name__}>"
     return value if len(value) <= limit else value[: limit - 3] + "..."
+
+
+def _nesting_too_deep(value: object, limit: int = 100) -> bool:
+    """Iterative depth check for decoded JSON (no recursion)."""
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > limit:
+            return True
+        if isinstance(item, dict):
+            stack.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            stack.extend((child, depth + 1) for child in item)
+    return False
+
+
+class _XmlTooDeep(Exception):
+    pass
+
+
+def _xml_nesting_too_deep(raw: bytes) -> bool:
+    """Streaming depth check, run before a tree is built for the document.
+
+    Counting with expat callbacks keeps a crafted file from ever becoming
+    a deeply nested ElementTree (whose construction and teardown recurse
+    in C on some platforms). Malformed input returns False here so the
+    ElementTree parse below reports it in the usual way.
+    """
+    parser = expat.ParserCreate()
+    depth = 0
+
+    def _start(name: str, attrs: dict) -> None:
+        nonlocal depth
+        depth += 1
+        if depth > _XML_MAX_DEPTH:
+            raise _XmlTooDeep
+
+    def _end(name: str) -> None:
+        nonlocal depth
+        depth -= 1
+
+    parser.StartElementHandler = _start
+    parser.EndElementHandler = _end
+    try:
+        parser.Parse(raw, True)
+    except _XmlTooDeep:
+        return True
+    except (expat.error, LookupError, ValueError):
+        return False
+    return False
 
 
 def _port_from_text(raw: str) -> int | None:
@@ -185,18 +247,38 @@ def _parse_conf(raw: str) -> int:
     return int(raw)
 
 
-def parse_nmap_xml(data: bytes, source_file: str) -> Snapshot:
+def parse_nmap_xml(
+    data: bytes | str | bytearray | memoryview, source_file: str
+) -> Snapshot:
     """Parse nmap ``-oX`` XML; also accepts masscan's nmap-like XML."""
+    if isinstance(data, str):
+        try:
+            raw = data.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ParseError(f"{source_file}: not well-formed XML ({exc})") from exc
+    elif isinstance(data, (bytes, bytearray, memoryview)):
+        raw = bytes(data)
+    else:
+        raise ParseError(f"{source_file}: XML input must be bytes or text")
     # Real nmap/masscan XML never declares entities. Reject them up front
     # so a crafted file cannot expand an external entity or blow up
-    # through nested internal entities.
-    if b"<!ENTITY" in data.upper():
+    # through nested internal entities. UTF-16/32 files interleave the
+    # declaration with NUL bytes, which the XML parser still honours, so
+    # check a NUL-stripped copy as well.
+    upper = raw.upper()
+    if b"<!ENTITY" in upper or (
+        b"\x00" in upper and b"<!ENTITY" in upper.replace(b"\x00", b"")
+    ):
         raise ParseError(
             f"{source_file}: XML entity declarations are not accepted"
         )
+    if _xml_nesting_too_deep(raw):
+        raise ParseError(
+            f"{source_file}: XML nesting too deep (limit {_XML_MAX_DEPTH})"
+        )
     try:
-        root = ET.fromstring(data)
-    except (ET.ParseError, ValueError, RecursionError) as exc:
+        root = ET.fromstring(raw)
+    except (ET.ParseError, ValueError, LookupError, RecursionError) as exc:
         raise ParseError(f"{source_file}: not well-formed XML ({exc})") from exc
 
     if root.tag == "host":
@@ -424,8 +506,19 @@ def _json_line_records(stripped: str) -> list[dict] | None:
     return line_records or None
 
 
-def parse_masscan_json(text: str, source_file: str) -> Snapshot:
+def parse_masscan_json(
+    text: str | bytes | bytearray | memoryview, source_file: str
+) -> Snapshot:
     """Parse masscan ``--output-format json`` output (array or JSON lines)."""
+    if isinstance(text, (bytes, bytearray, memoryview)):
+        try:
+            text = bytes(text).decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ParseError(
+                f"{source_file}: not valid masscan JSON ({exc})"
+            ) from exc
+    elif not isinstance(text, str):
+        raise ParseError(f"{source_file}: not valid masscan JSON (expected text)")
     stripped = text.strip()
     if not stripped:
         raise ParseError(f"{source_file}: empty file")
@@ -439,6 +532,13 @@ def parse_masscan_json(text: str, source_file: str) -> Snapshot:
                 f"{source_file}: not valid masscan JSON ({first_exc})"
             ) from first_exc
         records = line_records
+
+    # The C decoder's depth limit differs by platform; reject deep input
+    # here so later handling (repr, formatting) cannot recurse on it.
+    if _nesting_too_deep(records):
+        raise ParseError(
+            f"{source_file}: not valid masscan JSON (nesting too deep)"
+        )
 
     if records and not any(_looks_like_masscan_record(r) for r in records):
         raise ParseError(
@@ -502,6 +602,26 @@ def parse_masscan_json(text: str, source_file: str) -> Snapshot:
     return snap
 
 
+# Longest first: the UTF-32LE BOM starts with the UTF-16LE BOM bytes.
+_UTF32_16_BOMS = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff", b"\xff\xfe", b"\xfe\xff")
+
+
+def _utf16_or_32_xml_prefix(raw: bytes) -> bool:
+    """True when ``raw`` starts with ``<`` encoded as UTF-16/32.
+
+    The ASCII check in parse_inputs misses UTF-16BE (which starts with a
+    NUL byte) and every BOM'd UTF-16/32 file, so such XML was misrouted
+    to the JSON parser. Entity declarations in those encodings are then
+    rejected by parse_nmap_xml like any other, instead of by accident.
+    """
+    for bom in _UTF32_16_BOMS:
+        if raw.startswith(bom):
+            probe = raw[len(bom) :][:16].replace(b"\x00", b"")
+            return probe.lstrip(b" \t\r\n")[:1] == b"<"
+    probe = raw[:16].replace(b"\x00", b"")
+    return b"\x00" in raw[:4] and probe.lstrip(b" \t\r\n")[:1] == b"<"
+
+
 def parse_inputs(paths: list[str]) -> Snapshot:
     """Read and parse every input path, detecting the format by content."""
     snaps: list[Snapshot] = []
@@ -515,7 +635,9 @@ def parse_inputs(paths: list[str]) -> Snapshot:
         body = raw.lstrip(b" \t\r\n")
         if not body:
             raise ParseError(f"{path_text}: empty file")
-        if body[:1] == b"<":
+        if _utf16_or_32_xml_prefix(raw):
+            snaps.append(parse_nmap_xml(raw, str(path_text)))
+        elif body[:1] == b"<":
             snaps.append(parse_nmap_xml(body, str(path_text)))
         else:
             try:

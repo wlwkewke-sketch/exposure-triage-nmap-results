@@ -12,9 +12,22 @@ requires-python = ">=3.11"
 authors = [{ name = "kayal-cyber" }]
 keywords = ["security", "pentest", "nmap", "masscan", "triage", "cli"]
 dependencies = []
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
 
 [project.optional-dependencies]
 dev = [
+    "hypothesis>=6.100",
     "pytest>=8.0",
     "ruff>=0.6.0",
 ]
@@ -22,6 +35,7 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/kayal-cyber/exposure-triage-nmap-results"
 Repository = "https://github.com/kayal-cyber/exposure-triage-nmap-results"
+Issues = "https://github.com/kayal-cyber/exposure-triage-nmap-results/issues"
 
 [project.scripts]
 exposure-triage = "exposure_triage.cli:main"

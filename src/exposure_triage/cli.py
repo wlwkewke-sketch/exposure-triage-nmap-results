@@ -576,8 +576,13 @@ def _run_main(argv: Sequence[str] | None = None) -> int:
 
     if args.csv_path:
         try:
-            Path(args.csv_path).write_text(format_csv(items), encoding="utf-8")
-        except OSError as exc:
+            Path(args.csv_path).write_text(
+                format_csv(items),
+                encoding="utf-8",
+                errors="backslashreplace",
+                newline="",
+            )
+        except (OSError, UnicodeError) as exc:
             print(f"error: cannot write CSV file: {exc}", file=sys.stderr)
             return 2
 

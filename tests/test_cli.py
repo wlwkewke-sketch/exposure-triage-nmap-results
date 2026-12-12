@@ -290,6 +290,58 @@ class _BrokenPipeStdout:
         raise BrokenPipeError("pipe closed")
 
 
+def test_unknown_encoding_xml_file_is_usage_error_with_no_traceback(capsys, tmp_path):
+    junk = tmp_path / "bogusenc.xml"
+    junk.write_bytes(
+        b'<?xml version="1.0" encoding="bogus-xyz"?>'
+        b'<nmaprun><host><status state="up"/><address addr="192.0.2.5"/>'
+        b'<ports><port protocol="tcp" portid="22"><state state="open"/></port>'
+        b"</ports></host></nmaprun>"
+    )
+    assert main([str(junk)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Traceback" not in captured.err
+
+
+def test_utf16le_entity_xml_file_is_usage_error_with_no_traceback(capsys, tmp_path):
+    junk = tmp_path / "entity.xml"
+    junk.write_bytes(
+        (
+            '<?xml version="1.0" encoding="UTF-16"?>'
+            '<!DOCTYPE nmaprun [<!ENTITY xxe "expanded">]>'
+            '<nmaprun><host><status state="up"/><address addr="192.0.2.5"/>'
+            '<ports><port protocol="tcp" portid="80"><state state="open"/>'
+            '<service name="http" product="&xxe;"/></port></ports></host></nmaprun>'
+        ).encode("utf-16le")
+    )
+    assert main([str(junk)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Traceback" not in captured.err
+    assert "entity declarations" in captured.err
+
+
+def test_csv_output_uses_lf_and_survives_surrogate_rule_text(capsys, tmp_path):
+    rules = tmp_path / "rules.json"
+    rules.write_text(
+        '[{"id": "X-1", "category": "data-store", "score": 90,'
+        ' "reason": "bad \\ud800 reason", "check": "c", "fix": "f", "ports": [80]}]',
+        encoding="utf-8",
+    )
+    scan = tmp_path / "scan.json"
+    scan.write_text(
+        '[{"ip": "203.0.113.5", "proto": "tcp", "port": 80, "status": "open"}]',
+        encoding="utf-8",
+    )
+    csv_path = tmp_path / "queue.csv"
+    assert main(["--rules", str(rules), "--csv", str(csv_path), str(scan)]) == 1
+    capsys.readouterr()
+    data = csv_path.read_bytes()
+    assert b"\r" not in data
+    assert b"\\ud800" in data
+
+
 def test_broken_pipe_is_quiet_not_a_traceback(monkeypatch):
     # Piping into a reader that closes early (head, Select-Object -First)
     # used to surface as a traceback / exit 120 flush failure.

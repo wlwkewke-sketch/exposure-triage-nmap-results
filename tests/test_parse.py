@@ -371,3 +371,188 @@ def test_leading_whitespace_before_xml_declaration_is_tolerated(tmp_path):
     )
     snap = parse_inputs([str(target)])
     assert [s.port for s in snap.services] == [22]
+
+
+def test_utf16le_entity_declaration_is_rejected():
+    xml = (
+        '<?xml version="1.0" encoding="UTF-16"?>'
+        '<!DOCTYPE nmaprun [<!ENTITY xxe "expanded">]>'
+        '<nmaprun><host><status state="up"/><address addr="192.0.2.5" addrtype="ipv4"/>'
+        '<ports><port protocol="tcp" portid="80"><state state="open"/>'
+        '<service name="http" product="&xxe;"/></port></ports></host></nmaprun>'
+    )
+    with pytest.raises(ParseError, match="entity declarations"):
+        parse_nmap_xml(xml.encode("utf-16le"), "xxe16.xml")
+
+
+def test_unknown_xml_encoding_is_a_single_parse_error():
+    xml = (
+        b'<?xml version="1.0" encoding="bogus-xyz"?>'
+        b'<nmaprun><host><status state="up"/><address addr="192.0.2.5"/>'
+        b'<ports><port protocol="tcp" portid="22"><state state="open"/></port>'
+        b"</ports></host></nmaprun>"
+    )
+    with pytest.raises(ParseError, match="not well-formed XML"):
+        parse_nmap_xml(xml, "bogusenc.xml")
+
+
+def test_deeply_nested_json_status_value_is_a_single_parse_error():
+    deep = '{"a":' * 3000 + "1" + "}" * 3000
+    text = (
+        '[{"ip": "203.0.113.5", "proto": "tcp", "port": 80, "status": '
+        + deep
+        + "}]"
+    )
+    with pytest.raises(ParseError, match="not valid masscan JSON"):
+        parse_masscan_json(text, "deepstatus.json")
+
+
+def test_parsers_accept_the_other_text_type():
+    snap = parse_nmap_xml(
+        '<?xml version="1.0"?><nmaprun><host><status state="up"/>'
+        '<address addr="192.0.2.5"/><ports>'
+        '<port protocol="tcp" portid="22"><state state="open"/></port>'
+        "</ports></host></nmaprun>",
+        "text.xml",
+    )
+    assert [s.port for s in snap.services] == [22]
+    jsnap = parse_masscan_json(
+        b'[{"ip": "203.0.113.5", "proto": "tcp", "port": 22, "status": "open"}]',
+        "bytes.json",
+    )
+    assert [s.port for s in jsnap.services] == [22]
+    with pytest.raises(ParseError, match="not valid masscan JSON"):
+        parse_masscan_json(b"\xff\xfe garbage", "bad.json")
+
+
+_ENTITY_DOCTYPES = [
+    '<!DOCTYPE nmaprun [<!ENTITY xxe "expanded">]>',
+    '<!DOCTYPE nmaprun [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>',
+    "<!DOCTYPE nmaprun [<!ENTITY % pe \"<!ENTITY xxe 'expanded'>\"> %pe;]>",
+    '<!DOCTYPE nmaprun [<!ENTITY % pe SYSTEM "file:///etc/passwd"> %pe;]>',
+]
+
+_UTF_ENCODINGS = [
+    ("utf-8", "UTF-8"),
+    ("utf-16le", "UTF-16"),
+    ("utf-16be", "UTF-16"),
+    ("utf-16", "UTF-16"),  # BOM + little-endian
+    ("utf-32le", "UTF-32"),
+    ("utf-32be", "UTF-32"),
+    ("utf-32", "UTF-32"),  # BOM + little-endian
+]
+
+
+@pytest.mark.parametrize("encoding,declaration", _UTF_ENCODINGS)
+@pytest.mark.parametrize("doctype", _ENTITY_DOCTYPES)
+def test_xml_entity_declarations_rejected_in_all_utf_encodings(
+    encoding, declaration, doctype
+):
+    xml = (
+        f'<?xml version="1.0" encoding="{declaration}"?>'
+        + doctype
+        + '<nmaprun><host><status state="up"/><address addr="192.0.2.5"/>'
+        '<ports><port protocol="tcp" portid="80"><state state="open"/>'
+        '<service name="http" product="&xxe;"/></port></ports></host></nmaprun>'
+    )
+    with pytest.raises(ParseError, match="entity declarations"):
+        parse_nmap_xml(xml.encode(encoding), "entity.xml")
+
+
+@pytest.mark.parametrize("encoding", ["utf-16le", "utf-16be", "utf-16"])
+def test_parse_inputs_accepts_utf16_xml_files(tmp_path, encoding):
+    xml = (
+        '<?xml version="1.0" encoding="UTF-16"?>'
+        '<nmaprun><host><status state="up"/><address addr="192.0.2.5"/>'
+        '<ports><port protocol="tcp" portid="22"><state state="open"/></port>'
+        "</ports></host></nmaprun>"
+    )
+    target = tmp_path / "scan16.xml"
+    target.write_bytes(xml.encode(encoding))
+    snap = parse_inputs([str(target)])
+    assert [s.port for s in snap.services] == [22]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16le", "utf-16be", "utf-16"])
+def test_parse_inputs_rejects_utf16_entity_files_as_entity_errors(
+    tmp_path, encoding
+):
+    xml = (
+        '<?xml version="1.0" encoding="UTF-16"?>'
+        '<!DOCTYPE nmaprun [<!ENTITY xxe "expanded">]>'
+        '<nmaprun><host><status state="up"/><address addr="192.0.2.5"/>'
+        '<ports><port protocol="tcp" portid="80"><state state="open"/>'
+        '<service name="http" product="&xxe;"/></port></ports></host></nmaprun>'
+    )
+    target = tmp_path / "entity16.xml"
+    target.write_bytes(xml.encode(encoding))
+    with pytest.raises(ParseError, match="entity declarations"):
+        parse_inputs([str(target)])
+
+
+def test_external_dtd_is_neither_fetched_nor_expanded(tmp_path):
+    # A bare SYSTEM/PUBLIC doctype is what real nmap output carries, so
+    # it must keep parsing; the external subset just must not be read.
+    dtd = tmp_path / "evil.dtd"
+    dtd.write_text('<!ENTITY xxe "CANARY-LEAKED">', encoding="utf-8")
+    xml = (
+        '<?xml version="1.0"?>'
+        f'<!DOCTYPE nmaprun SYSTEM "{dtd.as_uri()}">'
+        '<nmaprun><host><status state="up"/><address addr="192.0.2.5"/>'
+        '<ports><port protocol="tcp" portid="80"><state state="open"/>'
+        '<service name="http" product="&xxe;"/></port></ports></host></nmaprun>'
+    )
+    snap = parse_nmap_xml(xml.encode("utf-8"), "extdtd.xml")
+    assert [s.product for s in snap.services] == [""]
+    assert "CANARY-LEAKED" not in snap.services[0].product
+
+
+def test_xml_nesting_over_the_limit_is_a_single_parse_error():
+    for depth in (150, 5000):
+        data = (
+            '<?xml version="1.0"?><nmaprun><host><status state="up"/>'
+            '<address addr="192.0.2.5"/>'
+            + "<x>" * depth
+            + "</x>" * depth
+            + '<ports><port protocol="tcp" portid="22"><state state="open"/>'
+            "</port></ports></host></nmaprun>"
+        ).encode("utf-8")
+        with pytest.raises(ParseError, match="XML nesting too deep"):
+            parse_nmap_xml(data, "deep.xml")
+
+
+def test_xml_nesting_within_the_limit_still_parses():
+    depth = 50
+    data = (
+        '<?xml version="1.0"?><nmaprun><host><status state="up"/>'
+        '<address addr="192.0.2.5"/>'
+        + "<x>" * depth
+        + "</x>" * depth
+        + '<ports><port protocol="tcp" portid="22"><state state="open"/>'
+        "</port></ports></host></nmaprun>"
+    ).encode("utf-8")
+    snap = parse_nmap_xml(data, "moderate.xml")
+    assert [s.port for s in snap.services] == [22]
+
+
+def test_masscan_json_many_flat_records_are_not_rejected_by_depth_limit():
+    # Real masscan JSON is a flat array of shallow records; breadth must
+    # not be mistaken for nesting depth.
+    record = (
+        '{"ip": "203.0.113.5", "timestamp": "1735689600", "proto": "tcp",'
+        ' "port": 80, "status": "open", "reason": "syn-ack", "ttl": 64}'
+    )
+    text = "[" + ",".join([record] * 2000) + "]"
+    snap = parse_masscan_json(text, "many.json")
+    assert len(snap.services) == 2000
+    assert snap.warnings == []
+
+
+def test_masscan_json_moderately_nested_extra_field_still_parses():
+    deep = "[" * 60 + "]" * 60
+    text = (
+        '[{"ip": "203.0.113.5", "proto": "tcp", "port": 80,'
+        ' "status": "open", "extra": ' + deep + "}]"
+    )
+    snap = parse_masscan_json(text, "nested60.json")
+    assert [s.port for s in snap.services] == [80]

@@ -237,3 +237,21 @@ def test_port_range_and_tls_skip_custom_rule(capsys, tmp_path):
     assert main(["--internal", "--rules", rules, "--json", scan]) == 1
     item = json.loads(capsys.readouterr().out)["queue"][0]
     assert item["primary_rule"] == "CUSTOM-RANGE"
+
+
+def test_deeply_nested_rule_value_is_a_single_rule_file_error(capsys, tmp_path):
+    deep = '{"a":' * 3000 + "1" + "}" * 3000
+    path = tmp_path / "deep.json"
+    path.write_text(
+        '[{"id": "X-1", "category": "data-store", "score": 10,'
+        ' "reason": "r", "check": "c", "fix": "f", "ports": ['
+        + deep
+        + "]}]",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuleFileError, match="not valid JSON"):
+        load_rules_files([str(path)])
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--list-rules", "--rules", str(path)])
+    assert excinfo.value.code == 2
+    assert "Traceback" not in capsys.readouterr().err

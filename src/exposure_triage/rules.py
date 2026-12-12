@@ -886,6 +886,20 @@ class RuleFileError(ValueError):
     """A --rules file cannot be read or fails validation."""
 
 
+def _nesting_too_deep(value: object, limit: int = 100) -> bool:
+    """Iterative depth check for decoded JSON (no recursion)."""
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > limit:
+            return True
+        if isinstance(item, dict):
+            stack.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            stack.extend((child, depth + 1) for child in item)
+    return False
+
+
 def rule_to_dict(rule: Rule) -> dict:
     return {
         "id": rule.id,
@@ -1037,6 +1051,10 @@ def load_rules_files(paths) -> list[Rule]:
             data = json.loads(text)
         except (json.JSONDecodeError, ValueError, RecursionError) as exc:
             raise RuleFileError(f"{path_text}: not valid JSON ({exc})") from exc
+        # Decoder depth limits differ by platform. Reject deep input
+        # before validation formats values with repr(), which recurses.
+        if _nesting_too_deep(data):
+            raise RuleFileError(f"{path_text}: not valid JSON (nesting too deep)")
         if isinstance(data, dict) and isinstance(data.get("rules"), list):
             entries = data["rules"]
         elif isinstance(data, list):
